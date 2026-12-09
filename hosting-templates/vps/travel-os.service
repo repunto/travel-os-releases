@@ -1,0 +1,18 @@
+[Unit]
+Description=Travel-OS Website (travel-os-site)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/www/travel-os-site
+EnvironmentFile=/var/www/travel-os-site/.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4321
+ExecStart=/usr/bin/node /var/www/travel-os-site/dist/server/entry.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

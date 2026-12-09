@@ -1,0 +1,24 @@
+# Travel-OS Apache + PHP Bridge (.htaccess)
+# Use this on Apache / cPanel shared hostings where PHP forwards dynamic requests
+# to your local Node SSR process on 127.0.0.1.
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # 1. Dynamic Travel-OS routes always go directly to PHP -> Node SSR bridge
+  RewriteRule ^(?:api(?:/.*)?|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\.well-known/travel-os\.json|llms(?:-full|-es)?\.txt)$ index.php [L,QSA]
+
+  # 2. Serve compiled static assets directly when present on disk
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # 3. Fallback dynamic SSR routes through index.php
+  RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.(?:html|htm)$">
+    Header set Cache-Control "public, max-age=0, must-revalidate"
+  </FilesMatch>
+</IfModule>

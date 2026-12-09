@@ -1,0 +1,228 @@
+name: Travel-OS Daily Update
+
+on:
+  schedule:
+    # Run once a day (07:17 UTC)
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  check-release:
+    name: Check Signed Travel-OS Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has_update: ${{ steps.check.outputs.has_update }}
+      latest_tag: ${{ steps.check.outputs.latest_tag }}
+      latest_version: ${{ steps.check.outputs.latest_version }}
+      current_version: ${{ steps.check.outputs.current_version }}
+      release_notes: ${{ steps.check.outputs.release_notes }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Compare Installed vs Latest Release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+
+            const rootPkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"));
+            const dep = String(rootPkg?.dependencies?.["@repunto/travel-os"] || "").trim();
+            const tarballMatch = dep.match(/repunto-travel-os-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/);
+            const current = tarballMatch ? tarballMatch[1] : dep.replace(/^[^0-9]*/, "");
+            const parseVer = (v) => {
+              const m = String(v || "").trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+              if (!m) return null;
+              return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), pre: m[4] || "" };
+            };
+            const compareSemver = (a, b) => {
+              if (!a || !b) return 0;
+              if (a.major !== b.major) return a.major - b.major;
+              if (a.minor !== b.minor) return a.minor - b.minor;
+              if (a.patch !== b.patch) return a.patch - b.patch;
+              if (!a.pre && !b.pre) return 0;
+              if (!a.pre) return 1;
+              if (!b.pre) return -1;
+              return a.pre.localeCompare(b.pre);
+            };
+            const curT = parseVer(current);
+            if (!curT) {
+              throw new Error(`Could not determine installed @repunto/travel-os version from "${dep}".`);
+            }
+
+            const headers = {
+              Accept: "application/vnd.github+json",
+              "User-Agent": "travel-os-project-updater",
+            };
+            if (process.env.GH_TOKEN) {
+              headers.Authorization = `Bearer ${process.env.GH_TOKEN}`;
+            }
+            const res = await fetch("https://api.github.com/repos/repunto/travel-os/releases/latest", { headers });
+            if (!res.ok) {
+              throw new Error(`GitHub Releases API returned HTTP ${res.status}`);
+            }
+            const rel = await res.json();
+            const tag = String(rel?.tag_name || "").trim();
+            if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) {
+              throw new Error(`Invalid release tag format: ${tag}`);
+            }
+            const latest = tag.replace(/^v/i, "");
+            const latT = parseVer(latest);
+            const isNewer = Boolean(latT && compareSemver(latT, curT) > 0);
+
+            const out = process.env.GITHUB_OUTPUT;
+            if (out) {
+              fs.appendFileSync(out, `has_update=${isNewer}\n`);
+              fs.appendFileSync(out, `latest_tag=${tag}\n`);
+              fs.appendFileSync(out, `latest_version=${latest}\n`);
+              fs.appendFileSync(out, `current_version=${current}\n`);
+              const notes = String(rel?.body || "").replace(/[\r\n]+/g, " ").slice(0, 1000);
+              fs.appendFileSync(out, `release_notes=${notes}\n`);
+            }
+          '
+
+  update-and-verify:
+    name: Update, Verify Signature, Build, Smoke & Doctor
+    needs: check-release
+    if: needs.check-release.outputs.has_update == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Current Dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Apply Verified Signed Release (npx travel-os update)
+        id: update
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_TAG: ${{ needs.check-release.outputs.latest_tag }}
+        run: npx travel-os update "$LATEST_TAG"
+
+      - name: Download Signed advisories.json (Optional)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_TAG: ${{ needs.check-release.outputs.latest_tag }}
+        run: |
+          rm -f /tmp/advisories.json
+          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://github.com/repunto/travel-os/releases/download/${LATEST_TAG}/advisories.json" -o /tmp/advisories.json || rm -f /tmp/advisories.json
+
+      - name: Build Production Bundle
+        id: build
+        if: steps.update.outcome == 'success'
+        continue-on-error: true
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Run Smoke Suite
+        id: smoke
+        if: steps.update.outcome == 'success' && steps.build.outcome == 'success'
+        continue-on-error: true
+        env:
+          ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY || 'ci-smoke-admin-key-at-least-32-chars!' }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET || 'ci-smoke-session-secret-32-chars-long!' }}
+          QUOTE_SIGNING_SECRET: ${{ secrets.QUOTE_SIGNING_SECRET || 'ci-smoke-quote-secret-32-chars-long!' }}
+          UNSUBSCRIBE_SECRET: ${{ secrets.UNSUBSCRIBE_SECRET || 'ci-smoke-unsub-secret-32-chars-long!' }}
+        run: npx travel-os smoke --port 4395
+
+      - name: Run Project Doctor
+        id: doctor
+        if: steps.update.outcome == 'success'
+        continue-on-error: true
+        run: npx travel-os doctor
+
+      - name: Evaluate D5 Auto-Merge & Deploy Policy
+        id: policy
+        env:
+          RELEASE_NOTES: ${{ needs.check-release.outputs.release_notes }}
+          CURRENT_VERSION: ${{ needs.check-release.outputs.current_version }}
+          LATEST_VERSION: ${{ needs.check-release.outputs.latest_version }}
+          UPDATE_OUTCOME: ${{ steps.update.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          DOCTOR_OUTCOME: ${{ steps.doctor.outcome }}
+          AUTO_MERGE_RAW: ${{ vars.TRAVEL_OS_AUTO_MERGE_PATCHES == 'true' }}
+        run: |
+          SIG_VERIFIED=$([ "$UPDATE_OUTCOME" = "success" ] && echo true || echo false)
+          BUILD_OK=$([ "$BUILD_OUTCOME" = "success" ] && echo true || echo false)
+          SMOKE_OK=$([ "$SMOKE_OUTCOME" = "success" ] && echo true || echo false)
+          DOCTOR_OK=$([ "$DOCTOR_OUTCOME" = "success" ] && echo true || echo false)
+          node ./node_modules/@repunto/travel-os/bin/updateWorkflow.mjs \
+            --evaluate-policy \
+            --current-version "$CURRENT_VERSION" \
+            --latest-version "$LATEST_VERSION" \
+            --signature-verified "$SIG_VERIFIED" \
+            --advisories-file /tmp/advisories.json \
+            --auto-merge "$AUTO_MERGE_RAW" \
+            --build-ok "$BUILD_OK" \
+            --smoke-ok "$SMOKE_OK" \
+            --doctor-ok "$DOCTOR_OK"
+
+      - name: Open Pull Request & Optional Security-Patch Auto-Merge (D5)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_TAG: ${{ needs.check-release.outputs.latest_tag }}
+          BRANCH_NAME: chore/travel-os-update-${{ needs.check-release.outputs.latest_version }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          DEPLOY_WORKFLOW: ${{ vars.TRAVEL_OS_DEPLOY_WORKFLOW }}
+          POLICY_ACTION: ${{ steps.policy.outputs.action }}
+          POLICY_BUMP: ${{ steps.policy.outputs.bump }}
+          SHOULD_MERGE: ${{ steps.policy.outputs.should_merge }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin "$BASE_BRANCH" || true
+          git fetch origin "$BRANCH_NAME" || true
+          git checkout -B "$BRANCH_NAME"
+          git add -A package.json vendor/
+          if [ -f package-lock.json ]; then git add package-lock.json; fi
+          if git diff --cached --quiet; then
+            echo "No workspace changes after update."
+            exit 0
+          fi
+          git commit -m "chore(deps): update @repunto/travel-os to ${LATEST_TAG}"
+          git push --force-with-lease origin "$BRANCH_NAME"
+
+          PR_URL=$(gh pr list --head "$BRANCH_NAME" --state open --json url --jq '.[0].url' || true)
+          if [ -z "$PR_URL" ]; then
+            PR_URL=$(gh pr create \
+              --base "$BASE_BRANCH" \
+              --head "$BRANCH_NAME" \
+              --title "chore(deps): update @repunto/travel-os to ${LATEST_TAG}" \
+              --body "Automated update checked against Ed25519 signature + SHA256SUMS. Policy decision: \`${POLICY_ACTION}\` (bump: \`${POLICY_BUMP}\`, build/smoke/doctor checked).")
+          fi
+
+          if [ "$SHOULD_MERGE" = "true" ]; then
+            gh pr merge "$PR_URL" --squash
+            if [ -n "${DEPLOY_WORKFLOW:-}" ]; then
+              gh workflow run "$DEPLOY_WORKFLOW" --ref "$BASE_BRANCH"
+            fi
+          fi

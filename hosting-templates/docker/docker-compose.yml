@@ -1,0 +1,16 @@
+services:
+  travel-os-site:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4321"
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:4321:4321"
+    volumes:
+      - ../../data:/app/data

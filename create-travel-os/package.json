@@ -1,0 +1,24 @@
+{
+  "name": "create-travel-os",
+  "version": "3.8.0",
+  "description": "Scaffold a destination-neutral, bilingual Travel-OS direct booking website",
+  "type": "module",
+  "bin": {
+    "create-travel-os": "./bin/create.mjs"
+  },
+  "files": [
+    "bin",
+    "assets",
+    "templates",
+    "package.json"
+  ],
+  "keywords": [
+    "travel-os",
+    "astro",
+    "travel-agency",
+    "tourism",
+    "direct-booking"
+  ],
+  "author": "David Silva (repunto.com)",
+  "license": "UNLICENSED"
+}
