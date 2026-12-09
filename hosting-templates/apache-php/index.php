@@ -17,30 +17,52 @@ $queryString = parse_url($requestUri, PHP_URL_QUERY);
 $targetUrl = 'http://' . $backendHost . ':' . $backendPort . $parsedPath . ($queryString ? '?' . $queryString : '');
 
 $isDynamicRoute = (bool) preg_match(
-    '#^/(?:api/(?!catalog\.json$|agent/openapi\.json$)[^.?]+|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\.well-known/travel-os\.json)$#',
+    '#^/(?:api/(?!catalog\.json$|agent/openapi\.json$).+|admin(?:/.*)?|afiliados(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|r(?:/.*)?|\.well-known/travel-os\.json)$#i',
     $parsedPath
 );
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $rawBody = ($method === 'GET' || $method === 'HEAD') ? '' : file_get_contents('php://input');
 
+// Strip hop-by-hop & spoofable proxy headers supplied by remote clients (H-1)
+$blockedRequestHeaders = [
+    'host',
+    'connection',
+    'content-length',
+    'transfer-encoding',
+    'x-forwarded-for',
+    'x-forwarded-host',
+    'x-forwarded-proto',
+    'x-real-ip',
+    'forwarded',
+    'x-travel-os-bridge',
+];
+
 $forwardedHeaders = [];
 if (function_exists('getallheaders')) {
     foreach (getallheaders() as $name => $value) {
-        $lower = strtolower((string) $name);
-        if (in_array($lower, ['host', 'connection', 'content-length', 'transfer-encoding'], true)) {
+        $cleanName = trim((string) $name);
+        if ($cleanName === '' || !preg_match('/^[A-Za-z0-9-]+$/', $cleanName)) {
             continue;
         }
-        $forwardedHeaders[] = $name . ': ' . $value;
+        $lower = strtolower($cleanName);
+        if (in_array($lower, $blockedRequestHeaders, true)) {
+            continue;
+        }
+        $cleanValue = preg_replace('/[\x00-\x1F\x7F]+/', '', (string) $value);
+        $forwardedHeaders[] = $cleanName . ': ' . $cleanValue;
     }
 }
 
-$publicHost = $_SERVER['HTTP_HOST'] ?? 'localhost';
+$rawHost = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
+$publicHost = preg_replace('/[^a-zA-Z0-9.:-]/', '', $rawHost) ?: 'localhost';
 $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+$clientIp = preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1')) ?: '127.0.0.1';
 $forwardedHeaders[] = 'Host: ' . $publicHost;
 $forwardedHeaders[] = 'X-Forwarded-Host: ' . $publicHost;
 $forwardedHeaders[] = 'X-Forwarded-Proto: ' . $proto;
-$forwardedHeaders[] = 'X-Real-IP: ' . ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
+$forwardedHeaders[] = 'X-Real-IP: ' . $clientIp;
+$forwardedHeaders[] = 'X-Forwarded-For: ' . $clientIp;
 $forwardedHeaders[] = 'X-Travel-OS-Bridge: apache-php';
 
 $ch = curl_init($targetUrl);

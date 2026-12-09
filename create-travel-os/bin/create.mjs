@@ -961,6 +961,7 @@ async function downloadConsoleTarballForCreate({
   const metaRes = await fetch(`${parsedOrigin.origin}/api/releases/latest`, {
     method: 'GET',
     headers: { ...authHeaders, Accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(20_000),
   });
   const meta = await metaRes.json().catch(() => null);
@@ -992,6 +993,7 @@ async function downloadConsoleTarballForCreate({
     const res = await fetch(`${baseUrl}/${encodeURIComponent(fileName)}`, {
       method: 'GET',
       headers: authHeaders,
+      redirect: 'error',
       signal: AbortSignal.timeout(45_000),
     });
     if (!res.ok) {

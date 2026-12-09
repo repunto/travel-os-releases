@@ -6,7 +6,7 @@
   RewriteEngine On
 
   # 1. Dynamic Travel-OS routes always go directly to PHP -> Node SSR bridge
-  RewriteRule ^(?:api(?:/.*)?|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\.well-known/travel-os\.json|llms(?:-full|-es)?\.txt)$ index.php [L,QSA]
+  RewriteRule ^(?:api(?:/.*)?|admin(?:/.*)?|afiliados(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|r(?:/.*)?|\.well-known/travel-os\.json|llms(?:-full|-es)?\.txt)$ index.php [L,QSA,NC]
 
   # 2. Serve compiled static assets directly when present on disk
   RewriteCond %{REQUEST_FILENAME} -f [OR]

@@ -3,5 +3,12 @@ dist
 data
 .git
 .env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+.DS_Store
+.vscode
 .release-*
 dist.prev-*
