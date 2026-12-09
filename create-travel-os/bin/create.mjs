@@ -848,11 +848,13 @@ export default defineTravelOSConfig({
   // 11. .env and .env.example
   const secNames = ['ADMIN_API_KEY', 'SESSION_SECRET', 'QUOTE_SIGNING_SECRET', 'UNSUBSCRIBE_SECRET', 'CRON_SECRET', 'TRAVEL_OS_VAULT_KEY'];
   const envLines = ['# Travel-OS Local Development Secrets', `SITE_URL="${domain}"`];
-  if (options.licenseKey && String(options.licenseKey).trim()) {
-    envLines.push(`TRAVEL_OS_LICENSE_KEY="${String(options.licenseKey).trim()}"`);
+  const optLicenseKey = options.licenseKey ? String(options.licenseKey).trim() : '';
+  if (optLicenseKey) {
+    envLines.push(`TRAVEL_OS_LICENSE_KEY=${JSON.stringify(optLicenseKey)}`);
   }
-  if (options.consoleUrl && String(options.consoleUrl).trim() && options.consoleUrl !== DEFAULT_OPTIONS.consoleUrl) {
-    envLines.push(`FLEET_CONSOLE_URL="${String(options.consoleUrl).trim().replace(/\/+$/, '')}"`);
+  const optConsoleUrl = options.consoleUrl ? String(options.consoleUrl).trim().replace(/\/+$/, '') : '';
+  if (optConsoleUrl && optConsoleUrl !== DEFAULT_OPTIONS.consoleUrl) {
+    envLines.push(`FLEET_CONSOLE_URL=${JSON.stringify(optConsoleUrl)}`);
   }
   const exampleLines = ['# Travel-OS Environment Configuration Template', 'SITE_URL="https://example.com"', 'TRAVEL_OS_LICENSE_KEY=""'];
   for (const sName of secNames) {
