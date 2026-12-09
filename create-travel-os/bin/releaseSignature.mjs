@@ -3,6 +3,7 @@
  * Keep in sync with packages/travel-os/bin/releaseSignature.mjs.
  */
 import crypto from 'node:crypto';
+import path from 'node:path';
 
 export const RELEASE_SIGNATURE_CONTEXT = 'travel-os-release-sums-v1';
 export const DEFAULT_RELEASE_KID = 'release-20261203';
@@ -164,6 +165,20 @@ export function verifyTarballAgainstSignedSums({
   expectedTag = null,
   allowCustomSource = false,
 }) {
+  const safeBaseName = path.posix.basename(String(tarballFileName || '').trim());
+  const tarMatch = /^repunto-travel-os-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/i.exec(safeBaseName);
+  if (!tarMatch) {
+    throw new Error(`Invalid release tarball name "${tarballFileName}".`);
+  }
+  if (expectedTag) {
+    const expectedVersion = String(expectedTag).trim().replace(/^v/i, '');
+    if (tarMatch[1] !== expectedVersion) {
+      throw new Error(
+        `Release tarball version mismatch: file "${safeBaseName}" does not match signed tag "${expectedTag}".`
+      );
+    }
+  }
+
   const trustedKeys = resolveTrustedReleaseKeys({ allowCustomSource });
   const verifiedSig = verifyReleaseSumsSignature({
     sumsBytes,
@@ -173,20 +188,26 @@ export function verifyTarballAgainstSignedSums({
   });
 
   const sumsText = Buffer.isBuffer(sumsBytes) ? sumsBytes.toString('utf8') : String(sumsBytes ?? '');
-  const line = sumsText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l.endsWith(`  ${tarballFileName}`) || l.endsWith(` *${tarballFileName}`) || l.endsWith(` ${tarballFileName}`));
-  if (!line) {
-    throw new Error(`Checksum entry for ${tarballFileName} missing from SHA256SUMS.`);
+  let declaredTarSha = '';
+  for (const rawLine of sumsText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const m = /^([a-fA-F0-9]{64})\s+\*?([^\s]+)$/.exec(trimmed);
+    if (!m) continue;
+    if (path.posix.basename(m[2].replace(/\\/g, '/')) === safeBaseName) {
+      declaredTarSha = m[1].toLowerCase();
+      break;
+    }
   }
-  const declaredTarSha = line.split(/\s+/)[0].toLowerCase();
+  if (!declaredTarSha) {
+    throw new Error(`Checksum entry for ${safeBaseName} missing from SHA256SUMS.`);
+  }
   const actualTarSha = crypto.createHash('sha256').update(tarballBytes).digest('hex');
   if (
     declaredTarSha.length !== actualTarSha.length ||
     !crypto.timingSafeEqual(Buffer.from(declaredTarSha, 'utf8'), Buffer.from(actualTarSha, 'utf8'))
   ) {
-    throw new Error(`SHA-256 mismatch for ${tarballFileName} (expected ${declaredTarSha}, got ${actualTarSha}).`);
+    throw new Error(`SHA-256 mismatch for ${safeBaseName} (expected ${declaredTarSha}, got ${actualTarSha}).`);
   }
   return { ...verifiedSig, tarballSha256: actualTarSha };
 }

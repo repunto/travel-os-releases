@@ -30,6 +30,8 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRAVEL_OS_LICENSE_KEY: ${{ secrets.TRAVEL_OS_LICENSE_KEY }}
+          FLEET_CONSOLE_URL: ${{ vars.FLEET_CONSOLE_URL || 'https://travelos.repunto.com' }}
         run: |
           set -euo pipefail
           node --input-type=module -e '
@@ -60,19 +62,33 @@ jobs:
               throw new Error(`Could not determine installed @repunto/travel-os version from "${dep}".`);
             }
 
-            const headers = {
-              Accept: "application/vnd.github+json",
-              "User-Agent": "travel-os-project-updater",
-            };
-            if (process.env.GH_TOKEN) {
-              headers.Authorization = `Bearer ${process.env.GH_TOKEN}`;
+            let tag = "";
+            let notes = "";
+            const licenseKey = String(process.env.TRAVEL_OS_LICENSE_KEY || "").trim();
+            const consoleUrl = String(process.env.FLEET_CONSOLE_URL || "https://travelos.repunto.com").trim().replace(/\/+$/, "");
+            if (licenseKey) {
+              const cRes = await fetch(`${consoleUrl}/api/releases/latest`, {
+                headers: { Accept: "application/json", "x-travel-os-license-key": licenseKey, "User-Agent": "travel-os-project-updater" },
+              });
+              if (!cRes.ok) throw new Error(`Console Releases API returned HTTP ${cRes.status}`);
+              const rel = await cRes.json();
+              tag = String(rel?.tag || (rel?.version ? `v${rel.version}` : "")).trim();
+            } else {
+              const headers = {
+                Accept: "application/vnd.github+json",
+                "User-Agent": "travel-os-project-updater",
+              };
+              if (process.env.GH_TOKEN) {
+                headers.Authorization = `Bearer ${process.env.GH_TOKEN}`;
+              }
+              const res = await fetch("https://api.github.com/repos/repunto/travel-os/releases/latest", { headers });
+              if (!res.ok) {
+                throw new Error(`GitHub Releases API returned HTTP ${res.status}`);
+              }
+              const rel = await res.json();
+              tag = String(rel?.tag_name || "").trim();
+              notes = String(rel?.body || "").replace(/[\r\n]+/g, " ").slice(0, 1000);
             }
-            const res = await fetch("https://api.github.com/repos/repunto/travel-os/releases/latest", { headers });
-            if (!res.ok) {
-              throw new Error(`GitHub Releases API returned HTTP ${res.status}`);
-            }
-            const rel = await res.json();
-            const tag = String(rel?.tag_name || "").trim();
             if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) {
               throw new Error(`Invalid release tag format: ${tag}`);
             }
@@ -86,7 +102,6 @@ jobs:
               fs.appendFileSync(out, `latest_tag=${tag}\n`);
               fs.appendFileSync(out, `latest_version=${latest}\n`);
               fs.appendFileSync(out, `current_version=${current}\n`);
-              const notes = String(rel?.body || "").replace(/[\r\n]+/g, " ").slice(0, 1000);
               fs.appendFileSync(out, `release_notes=${notes}\n`);
             }
           '
@@ -122,16 +137,24 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRAVEL_OS_LICENSE_KEY: ${{ secrets.TRAVEL_OS_LICENSE_KEY }}
+          FLEET_CONSOLE_URL: ${{ vars.FLEET_CONSOLE_URL || 'https://travelos.repunto.com' }}
           LATEST_TAG: ${{ needs.check-release.outputs.latest_tag }}
         run: npx travel-os update "$LATEST_TAG"
 
       - name: Download Signed advisories.json (Optional)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRAVEL_OS_LICENSE_KEY: ${{ secrets.TRAVEL_OS_LICENSE_KEY }}
+          FLEET_CONSOLE_URL: ${{ vars.FLEET_CONSOLE_URL || 'https://travelos.repunto.com' }}
           LATEST_TAG: ${{ needs.check-release.outputs.latest_tag }}
         run: |
           rm -f /tmp/advisories.json
-          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://github.com/repunto/travel-os/releases/download/${LATEST_TAG}/advisories.json" -o /tmp/advisories.json || rm -f /tmp/advisories.json
+          if [ -n "${TRAVEL_OS_LICENSE_KEY:-}" ]; then
+            curl -fsSL -H "x-travel-os-license-key: ${TRAVEL_OS_LICENSE_KEY}" "${FLEET_CONSOLE_URL%/}/api/releases/${LATEST_TAG}/advisories.json" -o /tmp/advisories.json || rm -f /tmp/advisories.json
+          else
+            curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://github.com/repunto/travel-os/releases/download/${LATEST_TAG}/advisories.json" -o /tmp/advisories.json || rm -f /tmp/advisories.json
+          fi
 
       - name: Build Production Bundle
         id: build

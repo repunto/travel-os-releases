@@ -1,6 +1,8 @@
 /**
- * Universal Hosting & Edge Deployment Templates for create-travel-os (T8.4).
- * Keep in sync with packages/travel-os/bin/hostingTemplates.mjs.
+ * Universal Hosting & Edge Deployment Templates for Travel-OS (T8.4).
+ *
+ * Pure ESM JavaScript so `npx travel-os hosting-init` and standalone starters work
+ * identically across Nginx/PM2 VPS, Docker containers, systemd, and Apache+PHP shared hosting.
  */
 
 export const HOSTING_TARGETS = Object.freeze(['nginx', 'apache-php', 'docker', 'vps']);
@@ -54,8 +56,20 @@ server {
     add_header Cache-Control "public, max-age=31536000, immutable";
   }
 
+  # Catalogs & agent specs keep cache headers resolved by Travel-OS SSR/middleware
+  location ~ ^/(llms(?:-full|-es)?\\.txt|api/(?:catalog\\.json|agent/openapi\\.json))$ {
+    proxy_pass http://${safeUpstream};
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+  }
+
   # Dynamic Travel-OS endpoints & verification paths (NEVER cache at proxy/CDN)
-  location ~ ^/(api/|admin|pay|voucher|\\.well-known/travel-os\\.json|llms(?:-full|-es)?\\.txt) {
+  location ~ ^/(api/(?!catalog\\.json$|agent/openapi\\.json$)|admin|pay|voucher|\\.well-known/travel-os\\.json) {
     proxy_pass http://${safeUpstream};
     proxy_http_version 1.1;
     proxy_set_header Connection "";
@@ -133,12 +147,12 @@ $queryString = parse_url($requestUri, PHP_URL_QUERY);
 $targetUrl = 'http://' . $backendHost . ':' . $backendPort . $parsedPath . ($queryString ? '?' . $queryString : '');
 
 $isDynamicRoute = (bool) preg_match(
-    '#^/(?:api/[^.?]+(?:\\.json)?|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\\.well-known/travel-os\\.json|llms(?:-full|-es)?\\.txt)$#',
+    '#^/(?:api/(?!catalog\\.json$|agent/openapi\\.json$)[^.?]+|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\\.well-known/travel-os\\.json)$#',
     $parsedPath
 );
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-$rawBody = file_get_contents('php://input');
+$rawBody = ($method === 'GET' || $method === 'HEAD') ? '' : file_get_contents('php://input');
 
 $forwardedHeaders = [];
 if (function_exists('getallheaders')) {
@@ -162,8 +176,7 @@ $forwardedHeaders[] = 'X-Travel-OS-Bridge: apache-php';
 $ch = curl_init($targetUrl);
 $responseHeaders = [];
 
-curl_setopt_array($ch, [
-    CURLOPT_CUSTOMREQUEST => $method,
+$curlOpts = [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_HEADER => false,
     CURLOPT_FOLLOWLOCATION => false,
@@ -187,11 +200,18 @@ curl_setopt_array($ch, [
         }
         return $len;
     },
-]);
+];
 
-if ($method !== 'GET' && $method !== 'HEAD' && $rawBody !== false && $rawBody !== '') {
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $rawBody);
+if ($method === 'HEAD') {
+    $curlOpts[CURLOPT_NOBODY] = true;
+} elseif ($method !== 'GET') {
+    $curlOpts[CURLOPT_CUSTOMREQUEST] = $method;
+    if ($rawBody !== false && $rawBody !== '') {
+        $curlOpts[CURLOPT_POSTFIELDS] = $rawBody;
+    }
 }
+
+curl_setopt_array($ch, $curlOpts);
 
 $body = curl_exec($ch);
 $curlErr = curl_errno($ch);
@@ -233,7 +253,7 @@ WORKDIR /app
 
 COPY package*.json ./
 COPY vendor ./vendor
-RUN npm ci
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 COPY . .
 ENV NODE_ENV=production
@@ -251,7 +271,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/src/content ./src/content
-COPY --from=builder /app/repunto.config.ts ./repunto.config.ts
+COPY --from=builder /app/repunto.config.* ./
 
 RUN mkdir -p /app/data && chown -R node:node /app
 USER node
@@ -357,6 +377,9 @@ npx travel-os hosting-init
 `;
 }
 
+/**
+ * Generates file map (relative paths inside output dir -> UTF-8 contents) for the selected target.
+ */
 export function buildHostingTemplateFiles({
   target = 'all',
   siteUrl = 'https://example.com',
@@ -387,6 +410,7 @@ export function buildHostingTemplateFiles({
     const docker = buildDockerTemplates({ port, appName });
     files['docker/Dockerfile'] = docker.dockerfile;
     files['docker/docker-compose.yml'] = docker.compose;
+    files['docker/Dockerfile.dockerignore'] = docker.dockerignore;
     files['docker/.dockerignore'] = docker.dockerignore;
   }
   if (normalizedTarget === 'all' || normalizedTarget === 'vps') {

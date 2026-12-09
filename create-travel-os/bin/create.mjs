@@ -526,6 +526,13 @@ export function scaffoldSatellite(targetPath, options = {}) {
   }
   const template = options.template || DEFAULT_OPTIONS.template;
 
+  const parsedConsoleEnv = String(process.env.FLEET_CONSOLE_URL || '').trim();
+  const baseConsoleUrl =
+    options.consoleUrl && options.consoleUrl !== DEFAULT_OPTIONS.consoleUrl
+      ? options.consoleUrl
+      : parsedConsoleEnv || DEFAULT_OPTIONS.consoleUrl;
+  options.consoleUrl = baseConsoleUrl;
+
   const tarballSource = options.tarballPath || findKernelTarball(KERNEL_VERSION);
   if (!tarballSource || !fs.existsSync(tarballSource)) {
     throw new Error(
@@ -701,6 +708,8 @@ export function scaffoldSatellite(targetPath, options = {}) {
   const vendorDir = path.join(resolvedTarget, 'vendor');
   fs.mkdirSync(vendorDir, { recursive: true });
   const tarballFileName = path.basename(tarballSource);
+  const tarVerMatch = /^repunto-travel-os-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/i.exec(tarballFileName);
+  const effectiveVersion = tarVerMatch ? tarVerMatch[1] : KERNEL_VERSION;
   fs.copyFileSync(tarballSource, path.join(vendorDir, tarballFileName));
 
   // 8. package.json
@@ -893,7 +902,7 @@ data/
   const readme = `# ${name}
 
 > Travel-OS Bilingual Direct-Booking Website (${template === 'classic' ? 'Classic' : 'Blank Canvas'} Starter)
-> Powered by Astro 7, React 19 & @repunto/travel-os v${KERNEL_VERSION}
+> Powered by Astro 7, React 19 & @repunto/travel-os v${effectiveVersion}
 
 ## Architecture (EN default + ES)
 
@@ -927,7 +936,7 @@ npm run smoke
 `;
   fs.writeFileSync(path.join(resolvedTarget, 'README.md'), readme);
 
-  return { targetPath: resolvedTarget, name, version: KERNEL_VERSION };
+  return { targetPath: resolvedTarget, name, version: effectiveVersion };
 }
 
 async function downloadConsoleTarballForCreate({
@@ -958,10 +967,25 @@ async function downloadConsoleTarballForCreate({
   if (!metaRes.ok || !meta?.ok || !meta?.version || !meta?.files?.tarball) {
     throw new Error(meta?.error || `Console release metadata request failed (HTTP ${metaRes.status}).`);
   }
-  const tag = String(meta.tag || `v${meta.version}`);
-  const tarballName = String(meta.files.tarball);
-  const sumsName = String(meta.files.sums || 'SHA256SUMS');
-  const sigName = String(meta.files.sumsSig || 'SHA256SUMS.sig');
+  const rawTag = String(meta.tag || `v${meta.version}`).trim();
+  const verMatch = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(String(meta.version).trim());
+  if (!verMatch) {
+    throw new Error(`Invalid release version "${meta.version}" returned by Console.`);
+  }
+  const version = verMatch[1];
+  const tag = `v${version}`;
+  if (rawTag && rawTag !== tag && rawTag !== version) {
+    throw new Error(`Release tag "${rawTag}" does not match version "${version}".`);
+  }
+  const tarballName = path.posix.basename(String(meta.files.tarball).trim());
+  const tarVerMatch = /^repunto-travel-os-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/i.exec(tarballName);
+  if (!tarVerMatch || tarVerMatch[1] !== version) {
+    throw new Error(
+      `Release asset mismatch: expected repunto-travel-os-${version}.tgz for tag ${tag}, got "${meta.files.tarball}".`
+    );
+  }
+  const sumsName = 'SHA256SUMS';
+  const sigName = 'SHA256SUMS.sig';
   const baseUrl = `${parsedOrigin.origin}/api/releases/${encodeURIComponent(tag)}`;
 
   const fetchBytes = async (fileName) => {
@@ -1028,9 +1052,16 @@ async function runCli() {
 
   let dlCleanup = null;
   try {
+    const envConsoleUrl = String(process.env.FLEET_CONSOLE_URL || '').trim();
+    if (!options.consoleUrl || options.consoleUrl === DEFAULT_OPTIONS.consoleUrl) {
+      if (envConsoleUrl) options.consoleUrl = envConsoleUrl;
+    }
     const effectiveKey = String(options.licenseKey || process.env.TRAVEL_OS_LICENSE_KEY || '').trim();
     const localTarball = findKernelTarball(KERNEL_VERSION);
-    if ((!localTarball || Boolean(options.licenseKey)) && effectiveKey) {
+    const hasCustomConsole = Boolean(
+      (options.consoleUrl && options.consoleUrl !== DEFAULT_OPTIONS.consoleUrl) || envConsoleUrl
+    );
+    if ((!localTarball || Boolean(options.licenseKey) || hasCustomConsole) && effectiveKey) {
       console.log(`\nDownloading verified @repunto/travel-os package from ${options.consoleUrl}...`);
       const downloaded = await downloadConsoleTarballForCreate({
         consoleUrl: options.consoleUrl,

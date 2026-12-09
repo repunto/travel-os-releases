@@ -17,12 +17,12 @@ $queryString = parse_url($requestUri, PHP_URL_QUERY);
 $targetUrl = 'http://' . $backendHost . ':' . $backendPort . $parsedPath . ($queryString ? '?' . $queryString : '');
 
 $isDynamicRoute = (bool) preg_match(
-    '#^/(?:api/[^.?]+(?:\.json)?|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\.well-known/travel-os\.json|llms(?:-full|-es)?\.txt)$#',
+    '#^/(?:api/(?!catalog\.json$|agent/openapi\.json$)[^.?]+|admin(?:/.*)?|pay(?:/.*)?|voucher(?:/.*)?|\.well-known/travel-os\.json)$#',
     $parsedPath
 );
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-$rawBody = file_get_contents('php://input');
+$rawBody = ($method === 'GET' || $method === 'HEAD') ? '' : file_get_contents('php://input');
 
 $forwardedHeaders = [];
 if (function_exists('getallheaders')) {
@@ -46,8 +46,7 @@ $forwardedHeaders[] = 'X-Travel-OS-Bridge: apache-php';
 $ch = curl_init($targetUrl);
 $responseHeaders = [];
 
-curl_setopt_array($ch, [
-    CURLOPT_CUSTOMREQUEST => $method,
+$curlOpts = [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_HEADER => false,
     CURLOPT_FOLLOWLOCATION => false,
@@ -71,11 +70,18 @@ curl_setopt_array($ch, [
         }
         return $len;
     },
-]);
+];
 
-if ($method !== 'GET' && $method !== 'HEAD' && $rawBody !== false && $rawBody !== '') {
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $rawBody);
+if ($method === 'HEAD') {
+    $curlOpts[CURLOPT_NOBODY] = true;
+} elseif ($method !== 'GET') {
+    $curlOpts[CURLOPT_CUSTOMREQUEST] = $method;
+    if ($rawBody !== false && $rawBody !== '') {
+        $curlOpts[CURLOPT_POSTFIELDS] = $rawBody;
+    }
 }
+
+curl_setopt_array($ch, $curlOpts);
 
 $body = curl_exec($ch);
 $curlErr = curl_errno($ch);

@@ -4,7 +4,7 @@ WORKDIR /app
 
 COPY package*.json ./
 COPY vendor ./vendor
-RUN npm ci
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 COPY . .
 ENV NODE_ENV=production
@@ -22,7 +22,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/src/content ./src/content
-COPY --from=builder /app/repunto.config.ts ./repunto.config.ts
+COPY --from=builder /app/repunto.config.* ./
 
 RUN mkdir -p /app/data && chown -R node:node /app
 USER node
