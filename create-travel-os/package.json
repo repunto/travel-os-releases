@@ -1,6 +1,6 @@
 {
   "name": "create-travel-os",
-  "version": "3.8.2",
+  "version": "3.8.3",
   "description": "Scaffold a destination-neutral, bilingual Travel-OS direct booking website",
   "type": "module",
   "bin": {
