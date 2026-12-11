@@ -1,4 +1,4 @@
-# Travel-OS — Official Public Installer & Hosting Kits (v3.8.1)
+# Travel-OS — Official Public Installer & Hosting Kits (v3.8.2)
 
 [Español](#espanol) · [English](#english)
 
